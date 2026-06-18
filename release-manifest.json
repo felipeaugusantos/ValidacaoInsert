@@ -1,0 +1,15 @@
+﻿{
+    "app":  "Ajuste de Insert",
+    "version":  "1.3.0",
+    "build":  "stable",
+    "release_date":  "2026-06-18",
+    "generated_at":  "2026-06-18T13:56:51.1431927-03:00",
+    "git_commit":  "abf070e380c35bad9cee0cb72c780e1074b9a3a6",
+    "executable":  "AjusteInsert.exe",
+    "executable_size_bytes":  11761229,
+    "sha256":  "de21eadccb93699cbaacd22221b430c01b7a395265f180faabbea5d9ff5345db",
+    "python":  "Python 3.14.5",
+    "pyinstaller":  "6.20.0",
+    "tests_command":  ".\\.venv\\Scripts\\python.exe -m pytest",
+    "tests_required_by_build":  true
+}

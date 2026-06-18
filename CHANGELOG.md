@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.3.0 - 2026-06-18
+
+### Adicionado
+
+- Auditoria operacional em JSONL com exportacao de pacote de suporte.
+- Suporte a log central via `VALIDACAOINSERT_LOG_CENTRAL`.
+- Painel visual de metricas, alertas, auditoria e historico de acoes.
+- Configuracoes locais persistentes em `config/validacao_insert.json`.
+- Servico `InsertService` para regras de geracao, alertas e resumo operacional.
+- Dialogo proprio de confirmacao antes de copiar ou salvar SQL.
+- Icone novo em multiplos tamanhos e script `scripts/gerar_icone.py`.
+- Manifesto de release em JSON.
+
+### Alterado
+
+- Interface reorganizada em fluxo por etapas.
+- Confirmacoes de uso do SQL passam a exibir resumo operacional.
+- `gerar_hash_release.ps1` passa a gerar `release-manifest.json`.
+- Versao da aplicacao atualizada para `1.3.0`.
+
+### Seguranca
+
+- Exportacao de suporte inclui hashes SHA256 da entrada e saida.
+- Valores SQL crus/funcoes sao destacados no painel e no resumo de confirmacao.
+
+### Build
+
+- Executavel e manifestos passam a ser publicados em `releases/v1.3.0`.
+
 ## 1.2.1 - 2026-05-21
 
 ### Adicionado

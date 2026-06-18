@@ -1,6 +1,7 @@
 .venv/
 .idea/
 __pycache__/
+.pytest_cache/
 *.py[cod]
 
 build/
@@ -9,3 +10,5 @@ dist/
 
 *.log
 *.tmp
+logs/
+config/

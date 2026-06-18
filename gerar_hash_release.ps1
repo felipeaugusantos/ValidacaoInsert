@@ -29,12 +29,15 @@ function Get-PythonConst {
 
 $appName = Get-PythonConst -Content $versionContent -Name "APP_NAME"
 $appVersion = Get-PythonConst -Content $versionContent -Name "APP_VERSION"
+$appBuild = Get-PythonConst -Content $versionContent -Name "APP_BUILD"
 $releaseDate = Get-PythonConst -Content $versionContent -Name "APP_RELEASE_DATE"
 $exeName = Split-Path -Leaf $exePath
 $releaseDir = Join-Path $projectRoot "releases\v$appVersion"
 $releaseExePath = Join-Path $releaseDir $exeName
 $outputPath = Join-Path $releaseDir "SHA256SUMS.txt"
 $rootOutputPath = Join-Path $projectRoot "SHA256SUMS.txt"
+$manifestPath = Join-Path $releaseDir "release-manifest.json"
+$rootManifestPath = Join-Path $projectRoot "release-manifest.json"
 
 New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
 Copy-Item -Path $exePath -Destination $releaseExePath -Force
@@ -52,7 +55,53 @@ $lines = @(
 $lines | Set-Content -Path $outputPath -Encoding UTF8
 $lines | Set-Content -Path $rootOutputPath -Encoding UTF8
 
+$gitCommit = ""
+try {
+    $gitCommit = (& git -C $projectRoot rev-parse HEAD 2>$null)
+} catch {
+    $gitCommit = ""
+}
+
+$pythonVersion = ""
+try {
+    $pythonExe = Join-Path $projectRoot ".venv\Scripts\python.exe"
+    if (Test-Path $pythonExe) {
+        $pythonVersion = (& $pythonExe --version 2>&1)
+    }
+} catch {
+    $pythonVersion = ""
+}
+
+$pyInstallerVersion = ""
+try {
+    if (Test-Path $pythonExe) {
+        $pyInstallerVersion = (& $pythonExe -m PyInstaller --version 2>&1)
+    }
+} catch {
+    $pyInstallerVersion = ""
+}
+
+$manifest = [ordered]@{
+    app = $appName
+    version = $appVersion
+    build = $appBuild
+    release_date = $releaseDate
+    generated_at = (Get-Date).ToString("o")
+    git_commit = $gitCommit
+    executable = $exeName
+    executable_size_bytes = (Get-Item $releaseExePath).Length
+    sha256 = $hash.Hash.ToLowerInvariant()
+    python = $pythonVersion
+    pyinstaller = $pyInstallerVersion
+    tests_command = ".\.venv\Scripts\python.exe -m pytest"
+    tests_required_by_build = $true
+}
+
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $rootManifestPath -Encoding UTF8
+
 Write-Host "Executavel da release: $releaseExePath"
 Write-Host "SHA256 gerado em: $outputPath"
 Write-Host "SHA256 atual da raiz: $rootOutputPath"
+Write-Host "Manifesto da release: $manifestPath"
 Write-Host "$($hash.Hash.ToLowerInvariant())  $exeName"

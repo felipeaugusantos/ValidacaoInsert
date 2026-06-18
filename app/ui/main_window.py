@@ -3,22 +3,27 @@ from tkinter import ttk, filedialog, messagebox
 import copy
 import threading
 import sys
+from datetime import datetime
 from pathlib import Path
 
+from app.core.auditoria import AuditoriaOperacional, caminho_base_execucao, sha256_arquivo, sha256_texto
+from app.core.configuracoes import ConfiguracoesApp
 from app.core.exceptions import LinhasInvalidasError
+from app.core.insert_service import InsertService
 from app.core.models import DeclaracaoInsert
 from app.core.parser_insert import parsear_insert
 from app.core.sql_formatador import eh_numero_sql, normalizar_valor_editado
 from app.version import APP_AUTHOR, APP_BUILD, APP_NAME, APP_RELEASE_DATE, APP_VERSION
+from app.ui.dialogs import confirmar_uso_sql
 from app.ui.styles import (
-    COR_FUNDO as _COR_FUNDO,
-    COR_LINHA_IMPAR as _COR_LINHA_IMPAR,
-    COR_LINHA_PAR as _COR_LINHA_PAR,
-    COR_NULO as _COR_NULO,
-    COR_PAINEL as _COR_PAINEL,
-    COR_SELECAO as _COR_SELECAO,
-    COR_TEXTO as _COR_TEXTO,
-    FONTE_MONO as _FONTE_MONO,
+    COR_FUNDO,
+    COR_LINHA_IMPAR,
+    COR_LINHA_PAR,
+    COR_NULO,
+    COR_PAINEL,
+    COR_SELECAO,
+    COR_TEXTO,
+    FONTE_MONO,
     configurar_estilos,
 )
 
@@ -68,31 +73,18 @@ _MANUAL = (
     "     bloco separado para cada linha.\n\n"
     "9) Copiar e executar\n"
     "   • Clique em 'Copiar para Clipboard' e execute o SQL no banco.\n\n"
+    "Atalhos\n"
+    "   • Ctrl+O: abrir SQL/TXT\n"
+    "   • Ctrl+S: salvar SQL gerado\n"
+    "   • Ctrl+Enter: processar entrada\n"
+    "   • Ctrl+G: gerar novo INSERT/REPLACE\n"
+    "   • Ctrl+Z / Ctrl+Y: desfazer/refazer\n"
+    "   • F1: abrir manual\n\n"
     "Dica:\n"
     "   • Se precisar inserir funções sem aspas (ex.: NOW()), digite já no formato\n"
     "     correto — a regra de texto coloca aspas se não detectar número."
 )
 
-# Paleta de cores
-_COR_FUNDO          = "#eef2f7"
-_COR_PAINEL         = "#ffffff"
-_COR_BORDA          = "#cbd5e1"
-_COR_TEXTO          = "#111827"
-_COR_TEXTO_SUAVE    = "#64748b"
-_COR_PRIMARIA       = "#0f62a9"
-_COR_PRIMARIA_HOVER = "#0b4f86"
-_COR_PRIMARIA_PRESS = "#083a63"
-_COR_PERIGO         = "#b42318"
-_COR_PERIGO_HOVER   = "#912018"
-_COR_PERIGO_PRESS   = "#7a1a14"
-_COR_LINHA_PAR      = "#f8fafc"
-_COR_LINHA_IMPAR    = "#ffffff"
-_COR_SELECAO        = "#dbeafe"
-_COR_NULO           = "#94a3b8"
-_COR_STATUS         = "#475569"
-_FONTE_PADRAO       = ("Segoe UI", 9)
-_FONTE_TITULO       = ("Segoe UI Semibold", 14)
-_FONTE_MONO         = ("Consolas", 9)
 _CAMINHO_ICONE      = Path("assets") / "icone.ico"
 
 
@@ -101,108 +93,14 @@ def _caminho_recurso(relativo: Path) -> Path:
     return base / relativo
 
 
-def _configurar_estilos(estilo: ttk.Style) -> None:
-    """Registra os estilos customizados de botão."""
-    # Botão primário — ação principal
-    estilo.configure(".", font=_FONTE_PADRAO)
-    estilo.configure("App.TFrame", background=_COR_FUNDO)
-    estilo.configure("Panel.TFrame", background=_COR_PAINEL)
-    estilo.configure("Toolbar.TFrame", background=_COR_PAINEL)
-    estilo.configure("TLabel", background=_COR_FUNDO, foreground=_COR_TEXTO)
-    estilo.configure("Panel.TLabel", background=_COR_PAINEL, foreground=_COR_TEXTO)
-    estilo.configure("Muted.TLabel", background=_COR_PAINEL, foreground=_COR_TEXTO_SUAVE)
-    estilo.configure("Status.TLabel", background=_COR_FUNDO, foreground=_COR_STATUS, font=("Segoe UI", 8))
-    estilo.configure("Title.TLabel", background=_COR_FUNDO, foreground=_COR_TEXTO, font=_FONTE_TITULO)
-    estilo.configure(
-        "Card.TLabelframe",
-        background=_COR_PAINEL,
-        bordercolor=_COR_BORDA,
-        relief="solid",
-        padding=8,
-    )
-    estilo.configure(
-        "Card.TLabelframe.Label",
-        background=_COR_FUNDO,
-        foreground=_COR_TEXTO,
-        font=("Segoe UI Semibold", 9),
-    )
-    estilo.configure(
-        "Treeview",
-        background=_COR_PAINEL,
-        fieldbackground=_COR_PAINEL,
-        foreground=_COR_TEXTO,
-        bordercolor=_COR_BORDA,
-        rowheight=24,
-        font=_FONTE_MONO,
-    )
-    estilo.configure(
-        "Treeview.Heading",
-        background="#e2e8f0",
-        foreground=_COR_TEXTO,
-        bordercolor=_COR_BORDA,
-        relief="flat",
-        font=("Segoe UI Semibold", 8),
-        padding=(6, 5),
-    )
-    estilo.map(
-        "Treeview",
-        background=[("selected", _COR_SELECAO)],
-        foreground=[("selected", _COR_TEXTO)],
-    )
-    estilo.configure("TButton", padding=(9, 5))
-    estilo.configure("TEntry", padding=(6, 4))
-    estilo.configure("TSpinbox", padding=(4, 3))
-
-    estilo.configure(
-        "Primario.TButton",
-        background=_COR_PRIMARIA,
-        foreground="white",
-        borderwidth=1,
-        bordercolor=_COR_PRIMARIA,
-        lightcolor=_COR_PRIMARIA,
-        darkcolor=_COR_PRIMARIA_HOVER,
-        relief="flat",
-        padding=(12, 6),
-        font=("Segoe UI Semibold", 9),
-    )
-    estilo.map(
-        "Primario.TButton",
-        background=[
-            ("active", _COR_PRIMARIA_HOVER),
-            ("pressed", _COR_PRIMARIA_PRESS),
-            ("disabled", "#cccccc"),
-        ],
-        foreground=[("disabled", "#888888")],
-        relief=[("pressed", "flat")],
-    )
-
-    # Botão de perigo — ações destrutivas
-    estilo.configure(
-        "Perigo.TButton",
-        background=_COR_PERIGO,
-        foreground="white",
-        borderwidth=1,
-        bordercolor=_COR_PERIGO,
-        lightcolor=_COR_PERIGO,
-        darkcolor=_COR_PERIGO_HOVER,
-        relief="flat",
-        padding=(10, 5),
-        font=("Segoe UI", 9),
-    )
-    estilo.map(
-        "Perigo.TButton",
-        background=[
-            ("active", _COR_PERIGO_HOVER),
-            ("pressed", _COR_PERIGO_PRESS),
-            ("disabled", "#cccccc"),
-        ],
-        foreground=[("disabled", "#888888")],
-        relief=[("pressed", "flat")],
-    )
-
-
 class InterfaceInsert(ttk.Frame):
-    def __init__(self, mestre):
+    def __init__(
+        self,
+        mestre,
+        auditoria: AuditoriaOperacional | None = None,
+        configuracoes: ConfiguracoesApp | None = None,
+        servico: InsertService | None = None,
+    ):
         super().__init__(mestre, style="App.TFrame")
         self.mestre = mestre
         self.declaracao: DeclaracaoInsert | None = None
@@ -213,6 +111,13 @@ class InterfaceInsert(ttk.Frame):
         self.filtro_texto: str = ""
         self.var_linha_excluir = tk.IntVar(value=0)
         self.var_status = tk.StringVar(value="Pronto")
+        self.var_metric_comando = tk.StringVar(value="-")
+        self.var_metric_tabela = tk.StringVar(value="-")
+        self.var_metric_linhas = tk.StringVar(value="0")
+        self.var_metric_colunas = tk.StringVar(value="0")
+        self.var_metric_alteracoes = tk.StringVar(value="0")
+        self.var_alerta_visual = tk.StringVar(value="Nenhum alerta")
+        self.var_auditoria_visual = tk.StringVar(value="Auditoria local ativa")
 
         self._editor_entry: tk.Entry | None = None
         self._editor_iid: str | None = None
@@ -221,14 +126,24 @@ class InterfaceInsert(ttk.Frame):
 
         self.btn_copiar: ttk.Button | None = None
         self.btn_salvar_saida: ttk.Button | None = None
+        self.btn_exportar_auditoria: ttk.Button | None = None
         self.btn_desfazer: ttk.Button | None = None
         self.btn_refazer: ttk.Button | None = None
         self.historico_desfazer: list[DeclaracaoInsert] = []
         self.historico_refazer: list[DeclaracaoInsert] = []
+        self.auditoria = auditoria or AuditoriaOperacional()
+        self.configuracoes = configuracoes or ConfiguracoesApp.carregar()
+        self.servico = servico or InsertService()
+        self._alteracoes_auditaveis: list[str] = []
+        self._sql_entrada_hash: str = ""
+        self.lst_historico_visual: tk.Listbox | None = None
+        self.lbl_config_visual: ttk.Label | None = None
 
         self._montar_interface()
         self._criar_menu()
         self.var_pesquisa.trace_add("write", lambda *_: self.aplicar_filtro())
+        self._atualizar_painel_visual()
+        self._registrar_auditoria("app_iniciado")
 
     # =========================
     # Menu Ajuda
@@ -240,14 +155,36 @@ class InterfaceInsert(ttk.Frame):
         menu_ajuda.add_command(label="Manual", command=self.mostrar_manual)
         barra_menu.add_cascade(label="Ajuda", menu=menu_ajuda)
         self.mestre.config(menu=barra_menu)
+        self._registrar_atalhos()
+
+    def _registrar_atalhos(self) -> None:
+        self.mestre.bind("<Control-o>", lambda _e: self.abrir_arquivo())
+        self.mestre.bind("<Control-s>", lambda _e: self.salvar_saida())
+        self.mestre.bind("<Control-Return>", lambda _e: self.processar_insert())
+        self.mestre.bind("<Control-g>", lambda _e: self.gerar_insert())
+        self.mestre.bind("<Control-z>", lambda _e: self.desfazer())
+        self.mestre.bind("<Control-y>", lambda _e: self.refazer())
+        self.mestre.bind("<F1>", lambda _e: self.mostrar_manual())
 
     def mostrar_sobre(self):
+        executavel = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else caminho_base_execucao() / "dist" / "AjusteInsert.exe"
+        hash_exe = "indisponivel"
+        if executavel.exists():
+            try:
+                hash_exe = sha256_arquivo(executavel)
+            except OSError:
+                hash_exe = "falha ao calcular"
         messagebox.showinfo("Sobre", (
             f"Nome: {APP_NAME}\n"
             f"Versão: {APP_VERSION}\n"
             f"Build: {APP_BUILD}\n"
             f"Data da release: {APP_RELEASE_DATE}\n"
-            f"Autor: {APP_AUTHOR}\n\n"
+            f"Autor: {APP_AUTHOR}\n"
+            f"SHA256 executável: {hash_exe}\n\n"
+            f"Executável: {executavel}\n"
+            f"Log local: {self.auditoria.caminho_log}\n"
+            f"Log central: {self.auditoria.caminho_central or '-'}\n"
+            f"Configuração: {self.configuracoes.caminho_origem or '-'}\n\n"
             "Ferramenta para carregar, validar, ajustar e gerar comandos "
             "INSERT/REPLACE SQL com apoio visual."
         ))
@@ -286,25 +223,116 @@ class InterfaceInsert(ttk.Frame):
     # =========================
     # Montagem da interface
     # =========================
+    def _criar_metrica(self, mestre, coluna: int, titulo: str, variavel: tk.StringVar) -> None:
+        frame = ttk.Frame(mestre, style="Metric.TFrame", padding=(10, 8))
+        frame.grid(row=0, column=coluna, sticky="ew", padx=(0 if coluna == 0 else 6, 0))
+        ttk.Label(frame, textvariable=variavel, style="MetricValue.TLabel").pack(anchor="w")
+        ttk.Label(frame, text=titulo, style="MetricCaption.TLabel").pack(anchor="w", pady=(1, 0))
+
+    def _montar_painel_lateral(self, mestre) -> None:
+        corpo = ttk.Frame(mestre, style="Panel.TFrame", padding=10)
+        corpo.pack(fill="both", expand=True)
+
+        ttk.Label(corpo, text="Auditoria", style="MetricCaption.TLabel").pack(anchor="w")
+        ttk.Label(
+            corpo,
+            textvariable=self.var_auditoria_visual,
+            style="Panel.TLabel",
+            wraplength=250,
+        ).pack(anchor="w", fill="x", pady=(2, 10))
+
+        ttk.Label(corpo, text="Configuração", style="MetricCaption.TLabel").pack(anchor="w")
+        self.lbl_config_visual = ttk.Label(
+            corpo,
+            text="Preferências locais ativas",
+            style="Panel.TLabel",
+            wraplength=250,
+        )
+        self.lbl_config_visual.pack(anchor="w", fill="x", pady=(2, 10))
+
+        ttk.Separator(corpo, orient="horizontal").pack(fill="x", pady=(0, 10))
+        ttk.Label(corpo, text="Últimas ações", style="MetricCaption.TLabel").pack(anchor="w")
+
+        frame_lista = ttk.Frame(corpo, style="Panel.TFrame")
+        frame_lista.pack(fill="both", expand=True, pady=(4, 8))
+        scroll = ttk.Scrollbar(frame_lista, orient="vertical")
+        scroll.pack(side="right", fill="y")
+        self.lst_historico_visual = tk.Listbox(
+            frame_lista,
+            height=12,
+            width=34,
+            yscrollcommand=scroll.set,
+            activestyle="none",
+            borderwidth=1,
+            relief="solid",
+        )
+        self.lst_historico_visual.pack(side="left", fill="both", expand=True)
+        scroll.configure(command=self.lst_historico_visual.yview)
+
+        ttk.Button(
+            corpo,
+            text="Limpar histórico visual",
+            command=self._limpar_historico_visual,
+        ).pack(anchor="e")
+
     def _montar_interface(self):
         self.mestre.title("Ajuste de Insert")
-        self.mestre.configure(bg=_COR_FUNDO)
-        self.pack(fill="both", expand=True, padx=14, pady=12)
+        self.mestre.configure(bg=COR_FUNDO)
+        self.pack(fill="both", expand=True, padx=16, pady=14)
 
         cabecalho = ttk.Frame(self, style="App.TFrame")
-        cabecalho.pack(fill="x", pady=(0, 10))
-        ttk.Label(cabecalho, text="Ajuste de Insert", style="Title.TLabel").pack(side="left")
+        cabecalho.pack(fill="x", pady=(0, 8))
+        bloco_titulo = ttk.Frame(cabecalho, style="App.TFrame")
+        bloco_titulo.pack(side="left", fill="x", expand=True)
+        ttk.Label(bloco_titulo, text="Ajuste de Insert", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            bloco_titulo,
+            text="Carregue, valide, edite e gere INSERT/REPLACE com rastreabilidade.",
+            style="Subtitle.TLabel",
+        ).pack(anchor="w", pady=(1, 0))
         ttk.Label(
             cabecalho,
             textvariable=self.var_total_inserts,
             style="Status.TLabel",
         ).pack(side="right", padx=(12, 0))
+
+        painel_metricas = ttk.Frame(self, style="App.TFrame")
+        painel_metricas.pack(fill="x", pady=(0, 10))
+        for coluna in range(5):
+            painel_metricas.columnconfigure(coluna, weight=1, uniform="metricas")
+        self._criar_metrica(painel_metricas, 0, "Comando", self.var_metric_comando)
+        self._criar_metrica(painel_metricas, 1, "Tabela", self.var_metric_tabela)
+        self._criar_metrica(painel_metricas, 2, "Linhas", self.var_metric_linhas)
+        self._criar_metrica(painel_metricas, 3, "Colunas", self.var_metric_colunas)
+        self._criar_metrica(painel_metricas, 4, "Alterações", self.var_metric_alteracoes)
+
+        painel_alertas = ttk.Frame(self, style="Panel.TFrame")
+        painel_alertas.pack(fill="x", pady=(0, 10), ipady=6)
         ttk.Label(
-            self,
-            textvariable=self.var_resumo,
-            style="Status.TLabel",
+            painel_alertas,
+            textvariable=self.var_alerta_visual,
+            style="Alert.TLabel",
             anchor="w",
-        ).pack(fill="x", pady=(0, 8))
+        ).pack(side="left", fill="x", expand=True, padx=(10, 8))
+        ttk.Label(
+            painel_alertas,
+            textvariable=self.var_auditoria_visual,
+            style="Success.TLabel",
+            anchor="e",
+        ).pack(side="right", padx=(8, 10))
+
+        area_conteudo = ttk.Frame(self, style="App.TFrame")
+        area_conteudo.pack(fill="both", expand=True)
+        area_principal = ttk.Frame(area_conteudo, style="App.TFrame")
+        area_principal.pack(side="left", fill="both", expand=True)
+        painel_lateral = ttk.LabelFrame(
+            area_conteudo,
+            text="Suporte e histórico",
+            style="Card.TLabelframe",
+        )
+        if self.configuracoes.mostrar_painel_lateral:
+            painel_lateral.pack(side="right", fill="y", padx=(10, 0))
+        self._montar_painel_lateral(painel_lateral)
 
         # Barra de status — reservada primeiro para garantir espaço no fundo
         ttk.Separator(self, orient="horizontal").pack(side="bottom", fill="x", pady=(4, 0))
@@ -316,8 +344,8 @@ class InterfaceInsert(ttk.Frame):
         ).pack(side="bottom", fill="x", padx=4)
 
         # --- Entrada ---
-        quadro_entrada = ttk.LabelFrame(self, text="Entrada de INSERT / REPLACE", style="Card.TLabelframe")
-        quadro_entrada.pack(fill="x", expand=False, pady=(0, 8))
+        quadro_entrada = ttk.LabelFrame(area_principal, text="1. Entrada de INSERT / REPLACE", style="Card.TLabelframe")
+        quadro_entrada.pack(fill="x", expand=False, pady=(0, 10))
 
         frame_ent_txt = ttk.Frame(quadro_entrada, style="Panel.TFrame")
         frame_ent_txt.pack(fill="both", expand=True, padx=8, pady=(8, 6))
@@ -349,18 +377,28 @@ class InterfaceInsert(ttk.Frame):
             style="Primario.TButton",
         ).pack(side="right")
 
-        # --- Ações ---
-        quadro_meio = ttk.Frame(self, style="App.TFrame")
-        quadro_meio.pack(fill="x", pady=(0, 8))
+        # --- Edição e pesquisa ---
+        quadro_meio = ttk.LabelFrame(area_principal, text="2. Edição e conferência", style="Card.TLabelframe")
+        quadro_meio.pack(fill="x", pady=(0, 10))
+
+        barra_edicao = ttk.Frame(quadro_meio, style="Toolbar.TFrame")
+        barra_edicao.pack(fill="x", padx=8, pady=(8, 6))
 
         ttk.Button(
-            quadro_meio,
+            barra_edicao,
+            text="Alterar Valor",
+            command=self._abrir_dialogo_alterar,
+            style="Secundario.TButton",
+        ).pack(side="left", padx=(0, 8))
+
+        ttk.Button(
+            barra_edicao,
             text="Excluir Coluna(s)",
             command=self.excluir_colunas_selecionadas,
             style="Perigo.TButton",
-        ).pack(side="left", padx=(0, 6))
+        ).pack(side="left", padx=(0, 8))
 
-        quadro_excl_linha = ttk.Frame(quadro_meio, style="App.TFrame")
+        quadro_excl_linha = ttk.Frame(barra_edicao, style="Panel.TFrame")
         quadro_excl_linha.pack(side="left")
 
         ttk.Label(quadro_excl_linha, text="Linha:").pack(side="left")
@@ -380,11 +418,11 @@ class InterfaceInsert(ttk.Frame):
             style="Perigo.TButton",
         ).pack(side="left")
 
-        ttk.Separator(quadro_meio, orient="vertical").pack(
+        ttk.Separator(barra_edicao, orient="vertical").pack(
             side="left", fill="y", padx=(10, 6), pady=2
         )
         self.btn_desfazer = ttk.Button(
-            quadro_meio,
+            barra_edicao,
             text="Desfazer",
             command=self.desfazer,
             state="disabled",
@@ -392,7 +430,7 @@ class InterfaceInsert(ttk.Frame):
         self.btn_desfazer.pack(side="left", padx=(0, 6))
 
         self.btn_refazer = ttk.Button(
-            quadro_meio,
+            barra_edicao,
             text="Refazer",
             command=self.refazer,
             state="disabled",
@@ -400,21 +438,15 @@ class InterfaceInsert(ttk.Frame):
         self.btn_refazer.pack(side="left", padx=(0, 10))
 
         ttk.Button(
-            quadro_meio,
-            text="Alterar Valor",
-            command=self._abrir_dialogo_alterar,
-        ).pack(side="left")
-
-        ttk.Button(
-            quadro_meio,
+            barra_edicao,
             text="Gerar Novo INSERT",
             command=self.gerar_insert,
             style="Primario.TButton",
-        ).pack(side="right", padx=(0, 8))
+        ).pack(side="right")
 
         # --- Pesquisa ---
-        quadro_pesquisa = ttk.Frame(self, style="App.TFrame")
-        quadro_pesquisa.pack(fill="x", pady=(0, 8))
+        quadro_pesquisa = ttk.Frame(quadro_meio, style="Toolbar.TFrame")
+        quadro_pesquisa.pack(fill="x", padx=8, pady=(0, 8))
 
         ttk.Label(quadro_pesquisa, text="Pesquisar (campo ou valor):").pack(side="left")
         ttk.Entry(quadro_pesquisa, textvariable=self.var_pesquisa, width=40).pack(
@@ -431,11 +463,11 @@ class InterfaceInsert(ttk.Frame):
         ).pack(side="right", padx=(0, 4))
 
         # --- PanedWindow: Treeview | Saída (redimensionável) ---
-        painel = ttk.PanedWindow(self, orient="vertical")
+        painel = ttk.PanedWindow(area_principal, orient="vertical")
         painel.pack(fill="both", expand=True)
 
         # Treeview
-        quadro_lista = ttk.LabelFrame(painel, text="Campos e valores do INSERT", style="Card.TLabelframe")
+        quadro_lista = ttk.LabelFrame(painel, text="3. Campos e valores do INSERT", style="Card.TLabelframe")
         painel.add(quadro_lista, weight=3)
 
         frame_arvore = ttk.Frame(quadro_lista, style="Panel.TFrame")
@@ -452,9 +484,9 @@ class InterfaceInsert(ttk.Frame):
         self.arvore.column("campo", width=220, anchor="w", stretch=False)
         self.arvore.column("valor", width=560, anchor="w", stretch=False)
 
-        self.arvore.tag_configure("par", background=_COR_LINHA_PAR)
-        self.arvore.tag_configure("impar", background=_COR_LINHA_IMPAR)
-        self.arvore.tag_configure("tudo_nulo", foreground=_COR_NULO)
+        self.arvore.tag_configure("par", background=COR_LINHA_PAR)
+        self.arvore.tag_configure("impar", background=COR_LINHA_IMPAR)
+        self.arvore.tag_configure("tudo_nulo", foreground=COR_NULO)
         self.arvore.tag_configure("problema", background="#fff1f2", foreground="#991b1b")
 
         self.arvore.bind("<Double-1>", self._ao_duplo_clique)
@@ -468,20 +500,27 @@ class InterfaceInsert(ttk.Frame):
         self.arvore.pack(side="left", fill="both", expand=True)
 
         # Saída
-        quadro_saida = ttk.LabelFrame(painel, text="INSERT gerado", style="Card.TLabelframe")
+        quadro_saida = ttk.LabelFrame(painel, text="4. Saída revisável", style="Card.TLabelframe")
         painel.add(quadro_saida, weight=1)
 
         quadro_saida_btns = ttk.Frame(quadro_saida, style="Toolbar.TFrame")
         quadro_saida_btns.pack(fill="x", padx=8, pady=(6, 2))
 
         self.btn_copiar = ttk.Button(
-            quadro_saida_btns, text="Copiar para Clipboard", command=self.copiar_saida
+            quadro_saida_btns, text="Copiar para Clipboard", command=self.copiar_saida, style="Secundario.TButton"
         )
         self.btn_copiar.pack(side="left")
         self.btn_salvar_saida = ttk.Button(
-            quadro_saida_btns, text="Salvar .sql", command=self.salvar_saida
+            quadro_saida_btns, text="Salvar .sql", command=self.salvar_saida, style="Secundario.TButton"
         )
         self.btn_salvar_saida.pack(side="left", padx=(8, 0))
+        self.btn_exportar_auditoria = ttk.Button(
+            quadro_saida_btns, text="Exportar auditoria", command=self.exportar_auditoria
+        )
+        self.btn_exportar_auditoria.pack(side="left", padx=(8, 0))
+        ttk.Button(
+            quadro_saida_btns, text="Antes / Depois", command=self.mostrar_antes_depois
+        ).pack(side="left", padx=(8, 0))
 
         frame_saida = ttk.Frame(quadro_saida, style="Panel.TFrame")
         frame_saida.pack(fill="both", expand=True, padx=8, pady=(0, 6))
@@ -507,16 +546,31 @@ class InterfaceInsert(ttk.Frame):
         for i, nome in enumerate(campos):
             cid = f"_c{i}"
             self.arvore.heading(cid, text=nome)
-            self.arvore.column(cid, width=140, anchor="w", stretch=False)
+            largura = min(260, max(110, len(nome) * 9 + 28))
+            self.arvore.column(cid, width=largura, anchor="w", stretch=False)
+
+    def _autoajustar_colunas_arvore(self) -> None:
+        if not self.declaracao:
+            return
+        campos = self.declaracao.nomes_campos()
+        for idx, nome in enumerate(campos):
+            cid = f"_c{idx}"
+            amostras = [nome]
+            for linha in self.declaracao.linhas[:50]:
+                if idx < len(linha):
+                    amostras.append(linha[idx])
+            maior = max((len(str(v)) for v in amostras), default=len(nome))
+            largura = min(360, max(110, maior * 8 + 28))
+            self.arvore.column(cid, width=largura)
 
     def _estilizar_texto(self, widget: tk.Text) -> None:
         widget.configure(
-            background=_COR_PAINEL,
-            foreground=_COR_TEXTO,
-            insertbackground=_COR_TEXTO,
-            selectbackground=_COR_SELECAO,
-            selectforeground=_COR_TEXTO,
-            font=_FONTE_MONO,
+            background=COR_PAINEL,
+            foreground=COR_TEXTO,
+            insertbackground=COR_TEXTO,
+            selectbackground=COR_SELECAO,
+            selectforeground=COR_TEXTO,
+            font=FONTE_MONO,
             relief="solid",
             borderwidth=1,
             padx=8,
@@ -537,6 +591,59 @@ class InterfaceInsert(ttk.Frame):
     # =========================
     def _atualizar_status(self, mensagem: str) -> None:
         self.var_status.set(mensagem)
+
+    def _resumo_operacional(self, sql_saida: str = "") -> dict:
+        return self.servico.resumo_operacional(
+            self.declaracao,
+            self._alteracoes_auditaveis,
+            self._sql_entrada_hash,
+            sql_saida,
+        )
+
+    def _valores_sql_cru(self) -> list[str]:
+        return self.servico.valores_sql_cru(self.declaracao)
+
+    def _registrar_auditoria(self, acao: str, detalhes: dict | None = None) -> None:
+        try:
+            self.auditoria.registrar(
+                acao,
+                detalhes=detalhes or {},
+                resumo=self._resumo_operacional(self.txt_saida.get("1.0", "end").strip())
+                if hasattr(self, "txt_saida")
+                else {},
+            )
+        except Exception as e:
+            self._atualizar_status(f"Falha ao gravar auditoria local: {e}")
+
+    def _registrar_alteracao(self, descricao: str) -> None:
+        descricao_hora = f"{datetime.now().strftime('%H:%M')} - {descricao}"
+        self._alteracoes_auditaveis.append(descricao_hora)
+        if len(self._alteracoes_auditaveis) > 200:
+            self._alteracoes_auditaveis = self._alteracoes_auditaveis[-200:]
+        if self.lst_historico_visual is not None:
+            self.lst_historico_visual.insert(0, descricao_hora)
+            while self.lst_historico_visual.size() > 50:
+                self.lst_historico_visual.delete("end")
+        if hasattr(self, "var_metric_alteracoes"):
+            self._atualizar_painel_visual()
+
+    def _limpar_historico_visual(self) -> None:
+        if self.lst_historico_visual is not None:
+            self.lst_historico_visual.delete(0, "end")
+        self._atualizar_status("Histórico visual limpo")
+
+    def _arquivos_extras_suporte(self) -> list[Path]:
+        base = caminho_base_execucao()
+        return [
+            base / "release-manifest.json",
+            base / "SHA256SUMS.txt",
+            base / "releases" / f"v{APP_VERSION}" / "release-manifest.json",
+            base / "releases" / f"v{APP_VERSION}" / "SHA256SUMS.txt",
+        ]
+
+    def _confirmar_uso_saida(self, acao: str, conteudo: str) -> bool:
+        resumo = self._resumo_operacional(conteudo)
+        return confirmar_uso_sql(self.mestre, acao, resumo)
 
     def _atualizar_botoes_historico(self) -> None:
         if self.btn_desfazer:
@@ -573,6 +680,8 @@ class InterfaceInsert(ttk.Frame):
         self.limpar_saida()
         self._atualizar_botoes_historico()
         self._atualizar_status("Alteração desfeita")
+        self._registrar_alteracao("desfazer")
+        self._registrar_auditoria("alteracao_desfeita")
 
     def refazer(self) -> None:
         if not self.historico_refazer or self.declaracao is None:
@@ -587,6 +696,8 @@ class InterfaceInsert(ttk.Frame):
         self.limpar_saida()
         self._atualizar_botoes_historico()
         self._atualizar_status("Alteração refeita")
+        self._registrar_alteracao("refazer")
+        self._registrar_auditoria("alteracao_refeita")
 
     def limpar_saida(self):
         self.txt_saida.configure(state="normal")
@@ -598,8 +709,12 @@ class InterfaceInsert(ttk.Frame):
         if not conteudo:
             messagebox.showinfo("Info", "Nenhum INSERT gerado para copiar.")
             return
+        if not self._confirmar_uso_saida("Copiar para clipboard", conteudo):
+            self._registrar_auditoria("copia_cancelada")
+            return
         self.mestre.clipboard_clear()
         self.mestre.clipboard_append(conteudo)
+        self._registrar_auditoria("sql_copiado", {"saida_sha256": sha256_texto(conteudo)})
         self._atualizar_status("SQL copiado para o clipboard")
         if self.btn_copiar:
             self.btn_copiar.configure(text="✓ Copiado!")
@@ -612,9 +727,13 @@ class InterfaceInsert(ttk.Frame):
         if not conteudo:
             messagebox.showinfo("Info", "Nenhum INSERT gerado para salvar.")
             return
+        if not self._confirmar_uso_saida("Salvar arquivo .sql", conteudo):
+            self._registrar_auditoria("salvamento_cancelado")
+            return
         caminho = filedialog.asksaveasfilename(
             title="Salvar INSERT gerado",
             defaultextension=".sql",
+            initialdir=self.configuracoes.ultima_pasta_sql or None,
             filetypes=[
                 ("Arquivos SQL", "*.sql"),
                 ("Arquivos texto", "*.txt"),
@@ -629,8 +748,85 @@ class InterfaceInsert(ttk.Frame):
                 f.write("\n")
         except Exception as e:
             messagebox.showerror("Erro", f"Falha ao salvar arquivo:\n{e}")
+            self._registrar_auditoria("erro_salvar_sql", {"erro": str(e), "caminho": caminho})
             return
+        self._registrar_auditoria(
+            "sql_salvo",
+            {"caminho": caminho, "saida_sha256": sha256_texto(conteudo)},
+        )
+        self.configuracoes.ultima_pasta_sql = str(Path(caminho).parent)
+        self.configuracoes.salvar()
+        self._atualizar_painel_visual()
         self._atualizar_status(f"SQL salvo em {caminho}")
+
+    def exportar_auditoria(self):
+        sql_entrada = self.txt_entrada.get("1.0", "end").strip()
+        sql_saida = self.txt_saida.get("1.0", "end").strip()
+        caminho = filedialog.asksaveasfilename(
+            title="Exportar auditoria",
+            defaultextension=".zip",
+            initialdir=self.configuracoes.ultima_pasta_exportacao or self.configuracoes.ultima_pasta_sql or None,
+            filetypes=[
+                ("Pacote ZIP", "*.zip"),
+                ("Todos os arquivos", "*.*"),
+            ],
+        )
+        if not caminho:
+            return
+        try:
+            self._registrar_auditoria("exportacao_auditoria_iniciada", {"caminho": caminho})
+            self.auditoria.exportar_pacote(
+                Path(caminho),
+                resumo=self._resumo_operacional(sql_saida),
+                sql_entrada=sql_entrada,
+                sql_saida=sql_saida,
+                arquivos_extras=self._arquivos_extras_suporte(),
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Falha ao exportar auditoria:\n{e}")
+            self._registrar_auditoria("erro_exportar_auditoria", {"erro": str(e), "caminho": caminho})
+            return
+        self._registrar_auditoria("auditoria_exportada", {"caminho": caminho})
+        self.configuracoes.ultima_pasta_exportacao = str(Path(caminho).parent)
+        self.configuracoes.salvar()
+        self._atualizar_painel_visual()
+        self._atualizar_status(f"Auditoria exportada em {caminho}")
+
+    def mostrar_antes_depois(self):
+        sql_entrada = self.txt_entrada.get("1.0", "end").strip()
+        sql_saida = self.txt_saida.get("1.0", "end").strip()
+        if not sql_entrada and not sql_saida:
+            messagebox.showinfo("Info", "Nenhum SQL para comparar.")
+            return
+
+        janela = tk.Toplevel(self.mestre)
+        janela.title("Antes / Depois")
+        janela.transient(self.mestre)
+        janela.geometry("1100x620")
+
+        frame = ttk.Frame(janela, padding=10)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
+        frame.rowconfigure(1, weight=1)
+
+        ttk.Label(frame, text="SQL original", style="MetricCaption.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(frame, text="SQL gerado", style="MetricCaption.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
+
+        txt_original = tk.Text(frame, wrap="none")
+        txt_gerado = tk.Text(frame, wrap="none")
+        txt_original.grid(row=1, column=0, sticky="nsew", pady=(4, 0), padx=(0, 4))
+        txt_gerado.grid(row=1, column=1, sticky="nsew", pady=(4, 0), padx=(4, 0))
+        self._estilizar_texto(txt_original)
+        self._estilizar_texto(txt_gerado)
+        txt_original.insert("1.0", sql_entrada)
+        txt_gerado.insert("1.0", sql_saida)
+        txt_original.configure(state="disabled")
+        txt_gerado.configure(state="disabled")
+
+        ttk.Button(janela, text="Fechar", command=janela.destroy).pack(pady=(0, 10))
+        janela.lift()
+        janela.focus_force()
 
     def atualizar_total_inserts(self):
         total = self.declaracao.quantidade_inserts_origem if self.declaracao else 0
@@ -639,6 +835,7 @@ class InterfaceInsert(ttk.Frame):
     def atualizar_resumo(self):
         if not self.declaracao:
             self.var_resumo.set("Nenhum INSERT carregado")
+            self._atualizar_painel_visual()
             return
         resumo = self.declaracao.resumo()
         problemas = self.declaracao.indices_linhas_com_quantidade_invalida()
@@ -648,6 +845,37 @@ class InterfaceInsert(ttk.Frame):
                 amostra += ", ..."
             resumo += f" | Conferir linhas: {amostra}"
         self.var_resumo.set(resumo)
+        self._atualizar_painel_visual()
+
+    def _atualizar_painel_visual(self) -> None:
+        if not self.declaracao:
+            self.var_metric_comando.set("-")
+            self.var_metric_tabela.set("-")
+            self.var_metric_linhas.set("0")
+            self.var_metric_colunas.set("0")
+            self.var_metric_alteracoes.set(str(len(self._alteracoes_auditaveis)))
+            self.var_alerta_visual.set("Nenhum INSERT carregado")
+        else:
+            self.var_metric_comando.set(self.declaracao.tipo_comando)
+            self.var_metric_tabela.set(self.declaracao.tabela)
+            self.var_metric_linhas.set(str(len(self.declaracao.linhas)))
+            self.var_metric_colunas.set(str(len(self.declaracao.nomes_campos())))
+            self.var_metric_alteracoes.set(str(len(self._alteracoes_auditaveis)))
+            alertas = self.servico.alertas(self.declaracao)
+            self.var_alerta_visual.set(alertas[0].mensagem if alertas else "Sem divergências detectadas")
+
+        destino_central = self.auditoria.caminho_central
+        if destino_central:
+            self.var_auditoria_visual.set(f"Auditoria local + central: {destino_central}")
+        else:
+            self.var_auditoria_visual.set(f"Auditoria local: {self.auditoria.caminho_log}")
+        if self.lbl_config_visual is not None:
+            self.lbl_config_visual.configure(
+                text=(
+                    f"Última pasta SQL: {self.configuracoes.ultima_pasta_sql or '-'}\n"
+                    f"Última exportação: {self.configuracoes.ultima_pasta_exportacao or '-'}"
+                )
+            )
 
     def aplicar_filtro(self):
         self.filtro_texto = self.var_pesquisa.get().strip().lower()
@@ -657,6 +885,13 @@ class InterfaceInsert(ttk.Frame):
         self.var_pesquisa.set("")
         self.filtro_texto = ""
         self.atualizar_arvore()
+
+    def salvar_configuracoes_janela(self) -> None:
+        try:
+            self.configuracoes.geometria_janela = self.mestre.geometry()
+            self.configuracoes.salvar()
+        except Exception:
+            pass
 
     # =========================
     # Normalização de valores editados
@@ -683,6 +918,17 @@ class InterfaceInsert(ttk.Frame):
 
             try:
                 self.declaracao.linhas[self._editor_sql_row_idx][self._editor_field_idx] = novo_valor
+                self._registrar_alteracao(
+                    f"linha {self._editor_sql_row_idx}, coluna {self._editor_field_idx} editada inline"
+                )
+                self._registrar_auditoria(
+                    "valor_editado_inline",
+                    {
+                        "linha": self._editor_sql_row_idx,
+                        "coluna": self._editor_field_idx,
+                        "novo_valor": novo_valor,
+                    },
+                )
             except Exception:
                 pass
 
@@ -736,10 +982,15 @@ class InterfaceInsert(ttk.Frame):
             return
         self.txt_entrada.delete("1.0", "end")
         self.txt_entrada.insert("1.0", texto)
+        self._registrar_auditoria(
+            "entrada_colada_clipboard",
+            {"entrada_sha256": sha256_texto(texto), "caracteres": len(texto)},
+        )
 
     def abrir_arquivo(self):
         caminho = filedialog.askopenfilename(
             title="Selecionar arquivo",
+            initialdir=self.configuracoes.ultima_pasta_sql or None,
             filetypes=[
                 ("Arquivos SQL", "*.sql"),
                 ("Arquivos texto", "*.txt"),
@@ -771,6 +1022,13 @@ class InterfaceInsert(ttk.Frame):
             return
         self.txt_entrada.delete("1.0", "end")
         self.txt_entrada.insert("1.0", texto)
+        self.configuracoes.ultima_pasta_sql = str(Path(caminho).parent)
+        self.configuracoes.salvar()
+        self._atualizar_painel_visual()
+        self._registrar_auditoria(
+            "arquivo_aberto",
+            {"caminho": caminho, "entrada_sha256": sha256_texto(texto), "caracteres": len(texto)},
+        )
 
     def processar_insert(self):
         sql = self.txt_entrada.get("1.0", "end").strip()
@@ -778,6 +1036,12 @@ class InterfaceInsert(ttk.Frame):
             messagebox.showwarning("Atenção", "Cole ou abra um INSERT/REPLACE primeiro.")
             return
 
+        self._sql_entrada_hash = sha256_texto(sql)
+        self._alteracoes_auditaveis.clear()
+        self._registrar_auditoria(
+            "processamento_iniciado",
+            {"entrada_sha256": self._sql_entrada_hash, "caracteres": len(sql)},
+        )
         self._atualizar_status("Processando…")
         self.mestre.config(cursor="watch")
         self.mestre.update_idletasks()
@@ -801,6 +1065,7 @@ class InterfaceInsert(ttk.Frame):
             self.atualizar_total_inserts()
             self.atualizar_resumo()
             self._atualizar_status(f"Erro: {erro}")
+            self._registrar_auditoria("erro_processamento", {"erro": str(erro)})
             messagebox.showerror("Erro ao processar", str(erro))
             return
         self.declaracao = resultado
@@ -812,6 +1077,10 @@ class InterfaceInsert(ttk.Frame):
         n = self.declaracao.quantidade_inserts_origem
         num_linhas = len(self.declaracao.linhas)
         problemas = self.declaracao.indices_linhas_com_quantidade_invalida()
+        self._registrar_auditoria(
+            "processamento_concluido",
+            {"linhas_invalidas": problemas},
+        )
         if problemas:
             self._atualizar_status(
                 f"{n} statement(s) carregado(s) — tabela {self.declaracao.tabela} — "
@@ -873,6 +1142,7 @@ class InterfaceInsert(ttk.Frame):
 
             self.arvore.insert("", "end", iid=str(i), values=(f"Ln {i}",) + valores, tags=tags)
             contador += 1
+        self._autoajustar_colunas_arvore()
 
     # =========================
     # Exclusão
@@ -937,6 +1207,12 @@ class InterfaceInsert(ttk.Frame):
                     return
             self._registrar_estado_para_desfazer()
             self.declaracao.remover_colunas_por_indices(indices)
+            nomes = [campos[i] for i in indices if 0 <= i < len(campos)]
+            self._registrar_alteracao(f"colunas excluidas: {', '.join(nomes)}")
+            self._registrar_auditoria(
+                "colunas_excluidas",
+                {"indices": indices, "colunas": nomes},
+            )
             self.atualizar_arvore()
             self.atualizar_resumo()
             self.limpar_saida()
@@ -979,6 +1255,8 @@ class InterfaceInsert(ttk.Frame):
 
         self._registrar_estado_para_desfazer()
         self.declaracao.remover_linha(idx)
+        self._registrar_alteracao(f"linha excluida: {idx}")
+        self._registrar_auditoria("linha_excluida", {"linha": idx})
 
         if not self.declaracao.linhas:
             self.atualizar_arvore()
@@ -1142,6 +1420,13 @@ class InterfaceInsert(ttk.Frame):
                 for ln in self.declaracao.linhas:
                     if field_idx < len(ln):
                         ln[field_idx] = novo_valor
+                self._registrar_alteracao(
+                    f"campo {campo_sel} atualizado em todas as linhas para {novo_valor}"
+                )
+                self._registrar_auditoria(
+                    "valor_alterado_lote",
+                    {"campo": campo_sel, "coluna": field_idx, "linhas": num_linhas, "novo_valor": novo_valor},
+                )
                 self._atualizar_status(
                     f"'{campo_sel}' atualizado em {num_linhas} linha(s) → {novo_valor}"
                 )
@@ -1167,6 +1452,13 @@ class InterfaceInsert(ttk.Frame):
                     ln = self.declaracao.linhas[idx_linha]
                     if field_idx < len(ln):
                         ln[field_idx] = novo_valor
+                self._registrar_alteracao(
+                    f"campo {campo_sel} atualizado na linha {idx_linha} para {novo_valor}"
+                )
+                self._registrar_auditoria(
+                    "valor_alterado_linha",
+                    {"campo": campo_sel, "coluna": field_idx, "linha": idx_linha, "novo_valor": novo_valor},
+                )
                 self._atualizar_status(
                     f"'{campo_sel}' atualizado na linha {idx_linha} → {novo_valor}"
                 )
@@ -1201,6 +1493,7 @@ class InterfaceInsert(ttk.Frame):
     def gerar_insert(self):
         if not self.declaracao:
             messagebox.showwarning("Atenção", "Nenhum INSERT/REPLACE carregado.")
+            self._registrar_auditoria("geracao_bloqueada", {"motivo": "sem_insert_carregado"})
             return
 
         self._fechar_editor(salvar=True)
@@ -1214,16 +1507,18 @@ class InterfaceInsert(ttk.Frame):
                 f"{e}\n\nCorrija o INSERT antes de gerar o SQL.",
             )
             self._atualizar_status("Geracao bloqueada: existem linhas invalidas")
+            self._registrar_auditoria("geracao_bloqueada", {"motivo": str(e)})
             return
 
-        if self.declaracao.quantidade_inserts_origem > 1:
-            saida = self.declaracao.para_sql_multiplos()
-        else:
-            saida = self.declaracao.para_sql()
+        saida = self.servico.gerar_sql(self.declaracao)
 
         self.txt_saida.configure(state="normal")
         self.txt_saida.insert("1.0", saida)
         self.txt_saida.configure(state="disabled")
+        self._registrar_auditoria(
+            "sql_gerado",
+            {"saida_sha256": sha256_texto(saida), "caracteres": len(saida)},
+        )
         self._atualizar_status(
             f"INSERT gerado — {len(self.declaracao.linhas)} linha(s), "
             f"{len(self.declaracao.nomes_campos())} coluna(s)"
@@ -1232,7 +1527,8 @@ class InterfaceInsert(ttk.Frame):
 
 def iniciar_interface():
     raiz = tk.Tk()
-    raiz.geometry("1280x720+80+40")
+    configuracoes = ConfiguracoesApp.carregar()
+    raiz.geometry(configuracoes.geometria_janela)
     caminho_icone = _caminho_recurso(_CAMINHO_ICONE)
     if caminho_icone.exists():
         try:
@@ -1245,13 +1541,19 @@ def iniciar_interface():
     except Exception:
         pass
     configurar_estilos(estilo)
-    InterfaceInsert(raiz)
+    app = InterfaceInsert(raiz, configuracoes=configuracoes)
     raiz.minsize(980, 680)
     try:
         raiz.state("zoomed")
     except tk.TclError:
         pass
+    def _ao_fechar():
+        app.salvar_configuracoes_janela()
+        raiz.destroy()
+
+    raiz.protocol("WM_DELETE_WINDOW", _ao_fechar)
     try:
         raiz.mainloop()
     except KeyboardInterrupt:
+        app.salvar_configuracoes_janela()
         raiz.destroy()

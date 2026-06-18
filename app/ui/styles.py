@@ -8,9 +8,13 @@ COR_TEXTO_SUAVE = "#64748b"
 COR_PRIMARIA = "#0f62a9"
 COR_PRIMARIA_HOVER = "#0b4f86"
 COR_PRIMARIA_PRESS = "#083a63"
+COR_SECUNDARIA = "#334155"
+COR_SECUNDARIA_HOVER = "#1e293b"
 COR_PERIGO = "#b42318"
 COR_PERIGO_HOVER = "#912018"
 COR_PERIGO_PRESS = "#7a1a14"
+COR_AVISO = "#b45309"
+COR_SUCESSO = "#047857"
 COR_LINHA_PAR = "#f8fafc"
 COR_LINHA_IMPAR = "#ffffff"
 COR_SELECAO = "#dbeafe"
@@ -18,6 +22,8 @@ COR_NULO = "#94a3b8"
 COR_STATUS = "#475569"
 FONTE_PADRAO = ("Segoe UI", 9)
 FONTE_TITULO = ("Segoe UI Semibold", 14)
+FONTE_SUBTITULO = ("Segoe UI", 9)
+FONTE_METRICA = ("Segoe UI Semibold", 13)
 FONTE_MONO = ("Consolas", 9)
 
 
@@ -31,6 +37,12 @@ def configurar_estilos(estilo: ttk.Style) -> None:
     estilo.configure("Muted.TLabel", background=COR_PAINEL, foreground=COR_TEXTO_SUAVE)
     estilo.configure("Status.TLabel", background=COR_FUNDO, foreground=COR_STATUS, font=("Segoe UI", 8))
     estilo.configure("Title.TLabel", background=COR_FUNDO, foreground=COR_TEXTO, font=FONTE_TITULO)
+    estilo.configure("Subtitle.TLabel", background=COR_FUNDO, foreground=COR_TEXTO_SUAVE, font=FONTE_SUBTITULO)
+    estilo.configure("Metric.TFrame", background=COR_PAINEL, relief="solid", borderwidth=1)
+    estilo.configure("MetricValue.TLabel", background=COR_PAINEL, foreground=COR_TEXTO, font=FONTE_METRICA)
+    estilo.configure("MetricCaption.TLabel", background=COR_PAINEL, foreground=COR_TEXTO_SUAVE, font=("Segoe UI", 8))
+    estilo.configure("Alert.TLabel", background=COR_PAINEL, foreground=COR_AVISO, font=("Segoe UI Semibold", 9))
+    estilo.configure("Success.TLabel", background=COR_PAINEL, foreground=COR_SUCESSO, font=("Segoe UI Semibold", 9))
     estilo.configure(
         "Card.TLabelframe",
         background=COR_PAINEL,
@@ -88,6 +100,29 @@ def configurar_estilos(estilo: ttk.Style) -> None:
         background=[
             ("active", COR_PRIMARIA_HOVER),
             ("pressed", COR_PRIMARIA_PRESS),
+            ("disabled", "#cccccc"),
+        ],
+        foreground=[("disabled", "#888888")],
+        relief=[("pressed", "flat")],
+    )
+
+    estilo.configure(
+        "Secundario.TButton",
+        background=COR_SECUNDARIA,
+        foreground="white",
+        borderwidth=1,
+        bordercolor=COR_SECUNDARIA,
+        lightcolor=COR_SECUNDARIA,
+        darkcolor=COR_SECUNDARIA_HOVER,
+        relief="flat",
+        padding=(10, 5),
+        font=("Segoe UI Semibold", 9),
+    )
+    estilo.map(
+        "Secundario.TButton",
+        background=[
+            ("active", COR_SECUNDARIA_HOVER),
+            ("pressed", COR_SECUNDARIA_HOVER),
             ("disabled", "#cccccc"),
         ],
         foreground=[("disabled", "#888888")],
